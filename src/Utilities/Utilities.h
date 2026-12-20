@@ -104,19 +104,74 @@ namespace Upscaler {
             return std::string(utf8.begin(), utf8.end());
         }
 
-        static std::string AddUpscaledSuffix(std::string pathStr, std::string extension) {
+        // outputDirectory (UTF-8) is where the file should be placed, empty means next to the source file
+        // testClip adds a different suffix, so a short test fragment never overwrites a fully upscaled video
+        static std::string AddUpscaledSuffix(std::string pathStr, std::string extension, const std::string& outputDirectory = "", bool testClip = false) {
             namespace fs = std::filesystem;
 
             fs::path path = PathFromUtf8(pathStr);
-            fs::path parent = path.parent_path();
+            fs::path parent = outputDirectory.empty() ? path.parent_path() : PathFromUtf8(outputDirectory);
             std::string stem = PathToUtf8(path.stem());
 
             std::string extensionLower = extension;
             std::ranges::transform(extensionLower, extensionLower.begin(), ::tolower);
-            fs::path newPath = parent / PathFromUtf8(stem + "_upscaled." + extensionLower);
+            fs::path newPath = parent / PathFromUtf8(stem + (testClip ? "_upscaled_test." : "_upscaled.") + extensionLower);
             return PathToUtf8(newPath);
         }
 
+
+        static bool IsSupportedVideoFile(const std::string& path) {
+            std::string lower = path;
+            std::ranges::transform(lower, lower.begin(), ::tolower);
+            return lower.ends_with(".mp4") || lower.ends_with(".avi") || lower.ends_with(".mkv");
+        }
+
+        // Supported videos placed directly in the folder (not in its subfolders), sorted by name. Paths are UTF-8
+        static std::vector<std::string> ListVideoFiles(const std::string& folderUtf8) {
+            namespace fs = std::filesystem;
+
+            std::vector<std::string> files;
+            std::error_code error;
+            for (fs::directory_iterator it(PathFromUtf8(folderUtf8), error), end; !error && it != end; it.increment(error)) {
+                std::error_code entryError;
+                if (!it->is_regular_file(entryError)) {
+                    continue;
+                }
+
+                std::string path = PathToUtf8(it->path());
+                if (IsSupportedVideoFile(path)) {
+                    files.push_back(path);
+                }
+            }
+
+            std::ranges::sort(files);
+            return files;
+        }
+
+        // Escapes a value (e.g. a file path) for use as an ffmpeg filter option, in two steps:
+        // 1. option level: '\\', ':' and '\'' are escaped with a backslash
+        // 2. filtergraph level: the whole value is wrapped in single quotes (a quote inside becomes '\'')
+        // The result is safe for paths with spaces, drive letters, commas, brackets, quotes and so on.
+        static std::string EscapeFilterValue(const std::string& value) {
+            std::string option;
+            for (char c : value) {
+                if (c == '\\' || c == ':' || c == '\'') {
+                    option += '\\';
+                }
+                option += c;
+            }
+
+            std::string quoted = "'";
+            for (char c : option) {
+                if (c == '\'') {
+                    quoted += "'\\''";
+                } else {
+                    quoted += c;
+                }
+            }
+            quoted += "'";
+            return quoted;
+        }
 
        template<typename T>
        static std::string ReplaceAll(std::string str, const std::string& from, const T& value) {
@@ -145,6 +200,8 @@ namespace Upscaler {
                     return "Failed";
                 case STATUS_FINISHED:
                     return "Finished";
+                case STATUS_TEST_FINISHED:
+                    return "Test finished";
                 case STATUS_CANCELLED:
                     return "Cancelled";
                 default:

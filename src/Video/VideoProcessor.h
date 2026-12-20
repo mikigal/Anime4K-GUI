@@ -14,6 +14,8 @@ namespace Upscaler {
         std::atomic<bool> m_CancelRequested;
         std::string GetStatusFromLine(std::string& line, const std::string& field);
         std::string BuildFFmpegCommand(Video& video);
+        std::string GetOutputPath(Video& video);
+        std::array<int, 2> GetTestClip(Video& video);
         void StartVideoProcessing(Video& vide);
 
     public:

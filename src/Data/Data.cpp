@@ -63,12 +63,24 @@ namespace Upscaler {
             m_OutputFormatsNames.push_back(outputFormat.c_str());
         }
 
-        for (Encoder& encoder : Instance->GetData().GetEncoders()) {
+        RebuildEncodersNames();
+    }
+
+    // Only available encoders are shown to the user, the list depends on the selected graphics card
+    void Data::RebuildEncodersNames() {
+        m_EncodersNames.clear();
+        for (Encoder& encoder : m_Encoders) {
             if (!encoder.IsAvailable()) {
                 continue;
             }
 
             m_EncodersNames.push_back(encoder.GetName().c_str());
+        }
+
+        // Saved index may point outside of the list if available encoders changed
+        int& selectedEncoder = Instance->GetConfiguration().m_Encoder;
+        if (selectedEncoder < 0 || selectedEncoder >= static_cast<int>(m_EncodersNames.size())) {
+            selectedEncoder = 0;
         }
     }
 }

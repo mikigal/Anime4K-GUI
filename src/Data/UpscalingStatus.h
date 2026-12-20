@@ -8,7 +8,8 @@ namespace Upscaler {
         STATUS_PROCESSING,
         STATUS_FAILED,
         STATUS_FINISHED,
-        STATUS_CANCELLED
+        STATUS_CANCELLED,
+        STATUS_TEST_FINISHED // Only a short test clip was upscaled, the video can be processed again
     };
 }
 

@@ -27,8 +27,68 @@ namespace Upscaler {
 #endif
 
     void GpuDetector::AnalyzeAvailableEncoders() {
-        std::vector<std::string> gpus = FindGPUs();
+        m_Gpus = FindGPUs();
         Instance->GetLogger().Info("Available GPUs:");
+        for (int i = 0; i < m_Gpus.size(); i++) {
+            Instance->GetLogger().Info("  {}. {} {}", i + 1, m_Gpus[i], (i == m_Gpus.size() - 1 ? "\n" : ""));
+        }
+
+        m_GpuComboLabels.clear();
+        m_GpuComboNames.clear();
+        m_GpuComboLabels.push_back("Automatic");
+        for (const std::string& gpu : m_Gpus) {
+            m_GpuComboLabels.push_back(gpu);
+        }
+        for (const std::string& label : m_GpuComboLabels) {
+            m_GpuComboNames.push_back(label.c_str());
+        }
+
+        ApplyGpuSelection();
+    }
+
+    int GpuDetector::GetSelectedGpuComboIndex() const {
+        const std::string& selected = Instance->GetConfiguration().m_GpuName;
+        for (int i = 0; i < m_Gpus.size(); i++) {
+            if (m_Gpus[i] == selected) {
+                return i + 1;
+            }
+        }
+
+        return 0;
+    }
+
+    void GpuDetector::SelectGpu(int comboIndex) {
+        Configuration& configuration = Instance->GetConfiguration();
+        Data& data = Instance->GetData();
+
+        // Remember the encoder, to keep it selected after the list of available encoders changes
+        std::string previousEncoder;
+        if (configuration.m_Encoder >= 0 && configuration.m_Encoder < data.GetEncodersNames().size()) {
+            previousEncoder = data.GetEncodersNames()[configuration.m_Encoder];
+        }
+
+        configuration.m_GpuName = comboIndex > 0 && comboIndex <= m_Gpus.size() ? m_Gpus[comboIndex - 1] : "";
+        Instance->GetLogger().Info("Selected GPU: {}", configuration.m_GpuName.empty() ? "Automatic" : configuration.m_GpuName);
+        ApplyGpuSelection();
+        data.RebuildEncodersNames();
+
+        for (int i = 0; i < data.GetEncodersNames().size(); i++) {
+            if (previousEncoder == data.GetEncodersNames()[i]) {
+                configuration.m_Encoder = i;
+                return;
+            }
+        }
+        configuration.m_Encoder = 0;
+    }
+
+    void GpuDetector::ApplyGpuSelection() {
+        // GPUs taken into account: only the chosen one, or all of them for the automatic choice
+        const std::string& chosenGpu = Instance->GetConfiguration().m_GpuName;
+        bool manual = !chosenGpu.empty() && std::ranges::find(m_Gpus, chosenGpu) != m_Gpus.end();
+        if (!chosenGpu.empty() && !manual) {
+            Instance->GetLogger().Warn("GPU {} from the configuration was not found, using automatic choice", chosenGpu);
+        }
+        std::vector<std::string> gpus = manual ? std::vector<std::string>{chosenGpu} : m_Gpus;
 
         bool nvidia = false;
         bool amd = false;
@@ -43,7 +103,6 @@ namespace Upscaler {
         for (int i = 0; i < gpus.size(); i++) {
             std::string& gpu = gpus[i];
             std::string originalCaseName = gpu;
-            Instance->GetLogger().Info("  {}. {} {}", i + 1, gpu, (i == gpus.size() - 1 ? "\n" : ""));
             std::ranges::transform(gpu, gpu.begin(),
                                    [](const unsigned char c) { return std::tolower(c); });
 
@@ -106,7 +165,10 @@ namespace Upscaler {
         // specific GPU (see VideoProcessor::BuildFFmpegCommand), so on hybrid-GPU laptops
         // the Vulkan loader may otherwise pick a weak integrated GPU first. Remember which
         // discrete GPU we settled on above so that command can explicitly request it.
-        if (nvidia) {
+        // If the user chose a GPU by hand, it is always used.
+        if (manual) {
+            m_PreferredVulkanDeviceName = chosenGpu;
+        } else if (nvidia) {
             m_PreferredVulkanDeviceName = nvidiaGpuName;
         } else if (amd) {
             m_PreferredVulkanDeviceName = amdGpuName;
@@ -127,6 +189,9 @@ namespace Upscaler {
 #endif
         Instance->GetLogger().Debug("Available encoders:");
         for (Encoder& encoder : Instance->GetData().GetEncoders()) {
+            // Availability is calculated again every time, as it depends on the selected GPU
+            encoder.SetAvailable(false);
+
             if (encoder.GetVendor() == "cpu") {
                 encoder.SetAvailable(true);
             }
@@ -140,7 +205,7 @@ namespace Upscaler {
                     encoder.SetAvailable(true);
                 }
 
-                if (encoder.GetVendor() == "amd" && !Utilities::IsLinux() && encoder.GetType() != "av1" || (encoder.GetType() == "av1" && amdAv1Supported)) {
+                if (encoder.GetVendor() == "amd" && !Utilities::IsLinux() && (encoder.GetType() != "av1" || amdAv1Supported)) {
                     encoder.SetAvailable(true);
                 }
             }

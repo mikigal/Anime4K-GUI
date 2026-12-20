@@ -11,8 +11,11 @@ namespace Upscaler {
     void VideoProcessor::StartBatchProcessing() {
         std::vector<Video>& videos = Instance->GetVideoLoader().GetVideos();
 
-        if (videos.empty() || std::ranges::all_of(videos,
-            [](Video& v){ return v.GetStatus() == STATUS_FINISHED; })) {
+        // Test clips are meant to be repeated (with different settings), so already finished videos are not skipped then
+        bool testClip = Instance->GetConfiguration().m_TestClip;
+        auto isDone = [testClip](Video& v) { return !testClip && v.GetStatus() == STATUS_FINISHED; };
+
+        if (videos.empty() || std::ranges::all_of(videos, isDone)) {
             Instance->GetLogger().Error("There's no videos to be upscaled");
             return;
         }
@@ -27,12 +30,12 @@ namespace Upscaler {
         Instance->GetLogger().Debug("Selected shader: {}", shader.GetName());
 
         for (Video& video : videos) {
-            if (video.GetStatus() != STATUS_FINISHED) {
+            if (!isDone(video)) {
                 video.SetStatus(STATUS_WAITING);
             }
         }
 
-        std::thread([&videos, this]() {
+        std::thread([&videos, this, isDone]() {
             for (int i = 0; i < videos.size(); i++) {
 
                 // User cancelled processing, ffmpeg process was already killed so stop this thread
@@ -41,7 +44,7 @@ namespace Upscaler {
                     return;
                 }
 
-                if (videos[i].GetStatus() == STATUS_FINISHED) {
+                if (isDone(videos[i])) {
                     continue;
                 }
 
@@ -56,9 +59,46 @@ namespace Upscaler {
 
     // It's already called in new thread from VideoProcessor::StartBatchProcessing()
     void VideoProcessor::StartVideoProcessing(Video& video) {
-        if (video.HasSubtitlesSteam() && Instance->GetConfiguration().GetSelectedOutputFormat() != "MKV") {
-            Instance->GetLogger().Warn("Video {} has subtitles stream, but selected output format {} does not support it, subtitles will be removed. Consider using MKV to keep subtitles",
-                video.GetName(), Instance->GetConfiguration().GetSelectedOutputFormat());
+        const std::string& outputFormat = Instance->GetConfiguration().GetSelectedOutputFormat();
+
+        int selectedAudio = video.GetSelectedAudio();
+        if (selectedAudio > 0 && selectedAudio <= static_cast<int>(video.GetAudioStreams().size())) {
+            Instance->GetLogger().Info("Keeping only audio track {}: {}", selectedAudio, video.GetAudioStreams()[selectedAudio - 1].Describe());
+        }
+
+        int selectedSubtitle = video.GetSelectedSubtitle();
+        bool burningSubtitles = selectedSubtitle > 0 && selectedSubtitle <= static_cast<int>(video.GetSubtitleStreams().size());
+        if (burningSubtitles) {
+            Instance->GetLogger().Info("Burning subtitles track {} into the video: {}", selectedSubtitle, video.GetSubtitleStreams()[selectedSubtitle - 1].Describe());
+        }
+
+        if (video.HasSubtitlesSteam() && outputFormat != "MKV") {
+            if (burningSubtitles) {
+                // Selected track is part of the picture, only the soft (separate) subtitles streams are dropped
+                Instance->GetLogger().Info("Selected output format {} does not support separate subtitles streams, only the burned in track will be visible", outputFormat);
+            } else {
+                Instance->GetLogger().Warn("Video {} has subtitles stream, but selected output format {} does not support it, subtitles will be removed. Consider using MKV to keep subtitles or burn one of the tracks into the video",
+                    video.GetName(), outputFormat);
+            }
+        }
+
+        // Make sure the folder for the upscaled file exists (it may be a folder chosen by the user)
+        std::filesystem::path outputPath = Utilities::PathFromUtf8(GetOutputPath(video));
+        std::error_code error;
+        std::filesystem::create_directories(outputPath.parent_path(), error);
+        if (error || !std::filesystem::is_directory(outputPath.parent_path())) {
+            Instance->GetLogger().Error("Could not create output folder {}: {}", Utilities::PathToUtf8(outputPath.parent_path()), error.message());
+            video.SetStatus(STATUS_FAILED);
+            return;
+        }
+        Instance->GetLogger().Info("Output file: {}", Utilities::PathToUtf8(outputPath));
+
+        // Test clip: only a fragment is processed, so progress is calculated from its length
+        std::array<int, 2> testClip = GetTestClip(video);
+        int totalFrames = video.GetTotalFrames();
+        if (testClip[1] > 0) {
+            totalFrames = std::max(1, testClip[1] * video.GetFrameRate());
+            Instance->GetLogger().Info("Test clip: {}s starting from {}s", testClip[1], testClip[0]);
         }
 
         std::string command = BuildFFmpegCommand(video);
@@ -71,7 +111,7 @@ namespace Upscaler {
         [](const char* bytes, size_t n) {
             // For some reason ffmpeg outputs everything into stderr
         },
-        [this, &video](const char* bytes, size_t n) {
+        [this, &video, totalFrames](const char* bytes, size_t n) {
             std::string line = std::string(bytes, n);
 
             // Print details about file in logs
@@ -87,9 +127,9 @@ namespace Upscaler {
             // Update UI
             try {
                 int frame = std::stoi(frameStr);
-                video.SetProgress(std::min(1.0f, frame / static_cast<float>(video.GetTotalFrames())));
+                video.SetProgress(std::min(1.0f, frame / static_cast<float>(totalFrames)));
                 video.SetSpeed(std::stof(Utilities::ReplaceAll(speedStr, "x", "")));
-                video.SetEta(((video.GetTotalFrames() - frame) / video.GetFrameRate()) / video.GetSpeed());
+                video.SetEta(((totalFrames - frame) / video.GetFrameRate()) / video.GetSpeed());
             } catch (const std::exception& e) {
                 // FFMPEG sometimes don't show all values, so we can just ignore parsing errors
             }
@@ -114,7 +154,7 @@ namespace Upscaler {
         }
 
         // Update UI
-        video.SetStatus(m_CancelRequested ? STATUS_CANCELLED : STATUS_FINISHED);
+        video.SetStatus(m_CancelRequested ? STATUS_CANCELLED : (testClip[1] > 0 ? STATUS_TEST_FINISHED : STATUS_FINISHED));
         video.SetProgress(m_CancelRequested ? 0 : 1);
         video.SetEta(-1);
         video.SetSpeed(-1);
@@ -127,6 +167,12 @@ namespace Upscaler {
         std::string command = std::format("{} ", Utilities::GetFFmpegPath()); // FFMPEG exec path
         command += "-hide_banner "; // Hide FFMPEG's banner
         command += "-y "; // Override output file
+
+        // Test clip, "-ss" before "-i" makes ffmpeg seek in the input, which is fast even for late start
+        std::array<int, 2> testClip = GetTestClip(video);
+        if (testClip[1] > 0 && testClip[0] > 0) {
+            command += std::format("-ss {} ", testClip[0]);
+        }
         command += std::format("-i \"{}\" ", video.GetPath()); // Path to input video
 
         // Use Vulkan only on Windows and Linux
@@ -146,8 +192,25 @@ namespace Upscaler {
 #endif
 
 
-        command += std::format("-vf libplacebo=w={}:h={}:upscaler=ewa_lanczos:custom_shader_path={},format={} ", // libplacebo filter setup
+        std::string videoFilter = std::format("libplacebo=w={}:h={}:upscaler=ewa_lanczos:custom_shader_path={},format={}", // libplacebo filter setup
             resolutionValues[0], resolutionValues[1], Instance->GetConfiguration().GetSelectedShader().GetPath(), video.GetPixelFormat());
+
+        // Burn selected subtitles track into the video. It's done after upscaling, so subtitles are rendered
+        // in the target resolution (sharp text) instead of being upscaled together with the picture
+        int selectedSubtitle = video.GetSelectedSubtitle();
+        if (selectedSubtitle > 0 && selectedSubtitle <= static_cast<int>(video.GetSubtitleStreams().size())) {
+            // "si" is index of the subtitles stream among the other subtitles streams of the file
+            std::string subtitlesFilter = std::format("subtitles=filename={}:si={}", Utilities::EscapeFilterValue(video.GetPath()), selectedSubtitle - 1);
+            if (testClip[1] > 0 && testClip[0] > 0) {
+                // After seeking, frames timestamps start from 0, but the filter reads subtitles from the whole file.
+                // Shift timestamps back to the original ones for the filter, then move them to 0 again
+                subtitlesFilter = std::format("setpts=PTS+{}/TB,{},setpts=PTS-STARTPTS", testClip[0], subtitlesFilter);
+            }
+            videoFilter += "," + subtitlesFilter;
+            command += std::format("-vf \"{}\" ", videoFilter); // Quoted, because escaped path may contain spaces
+        } else {
+            command += std::format("-vf {} ", videoFilter);
+        }
         command += "-dn "; // Remove data streams
 
         if (Instance->GetConfiguration().GetSelectedOutputFormat() == "MKV") {
@@ -165,7 +228,14 @@ namespace Upscaler {
 
         command += "-c:a copy "; // Don't re-encode audio streams
         command += "-map 0:v? "; // Map all video streams if exists
-        command += "-map 0:a? "; // Map all audio streams if exists
+
+        // Map only selected audio track, or all of them if user didn't choose any
+        int selectedAudio = video.GetSelectedAudio();
+        if (selectedAudio > 0 && selectedAudio <= static_cast<int>(video.GetAudioStreams().size())) {
+            command += std::format("-map 0:{} ", video.GetAudioStreams()[selectedAudio - 1].Index);
+        } else {
+            command += "-map 0:a? "; // Map all audio streams if exists
+        }
         command += "-map_chapters -1 "; // Do not copy chapter information
         command += std::format("-c:v {} ", encoder.GetValue()); // Set video encoder
 
@@ -184,10 +254,58 @@ namespace Upscaler {
            command += Utilities::ReplaceAll(parameter, "{THREADS}", Instance->GetConfiguration().m_CpuThreads) + " ";
         }
 
+        if (testClip[1] > 0) {
+            command += std::format("-t {} ", testClip[1]); // Limit output duration
+        }
+
         // Add output file path
-        command += std::format("\"{}\"", Utilities::AddUpscaledSuffix(video.GetPath(), Instance->GetConfiguration().GetSelectedOutputFormat()));
+        command += std::format("\"{}\"", GetOutputPath(video));
 
         return command;
+    }
+
+    // Returns {start, length} in seconds of the fragment to process, or {0, 0} if test clip is disabled
+    std::array<int, 2> VideoProcessor::GetTestClip(Video& video) {
+        Configuration& configuration = Instance->GetConfiguration();
+        int duration = video.GetDuration();
+        if (!configuration.m_TestClip || duration <= 0) {
+            return {0, 0};
+        }
+
+        int length = std::clamp(configuration.m_TestClipLength, 1, duration);
+        // Keep the whole clip inside the video, even if the start is set too late
+        int start = std::clamp(configuration.m_TestClipStart, 0, duration - length);
+        return {start, length};
+    }
+
+    std::string VideoProcessor::GetOutputPath(Video& video) {
+        const std::string& format = Instance->GetConfiguration().GetSelectedOutputFormat();
+        const std::string& outputDirectory = Instance->GetConfiguration().m_OutputDirectory;
+        std::string outputPath = Utilities::AddUpscaledSuffix(video.GetPath(), format, outputDirectory, GetTestClip(video)[1] > 0);
+
+        if (outputDirectory.empty()) {
+            return outputPath;
+        }
+
+        // Files from different folders can have the same name, don't let them overwrite each other in the output folder
+        int duplicates = 0;
+        for (Video& other : Instance->GetVideoLoader().GetVideos()) {
+            if (&other == &video) {
+                break;
+            }
+            if (Utilities::AddUpscaledSuffix(other.GetPath(), format, outputDirectory, GetTestClip(other)[1] > 0) == outputPath) {
+                duplicates++;
+            }
+        }
+
+        if (duplicates > 0) {
+            std::filesystem::path path = Utilities::PathFromUtf8(outputPath);
+            std::string stem = Utilities::PathToUtf8(path.stem());
+            std::string extension = Utilities::PathToUtf8(path.extension());
+            outputPath = Utilities::PathToUtf8(path.parent_path() / Utilities::PathFromUtf8(std::format("{} ({}){}", stem, duplicates + 1, extension)));
+        }
+
+        return outputPath;
     }
 
     std::string VideoProcessor::GetStatusFromLine(std::string& line, const std::string& field) {

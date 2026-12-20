@@ -128,7 +128,7 @@ if(WIN32)
             -static-libstdc++
     )
 
-    target_link_libraries(${PROJECT_NAME} PRIVATE dwmapi setupapi)
+    target_link_libraries(${PROJECT_NAME} PRIVATE dwmapi setupapi ole32 uuid shell32)
     target_sources(Anime4K_GUI PRIVATE resources/appicon.rc)
 
     # Show console in Release mode
