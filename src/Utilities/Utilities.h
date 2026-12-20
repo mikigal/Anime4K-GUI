@@ -70,17 +70,51 @@ namespace Upscaler {
             return oss.str();
         }
 
+        // All strings inside the app (GLFW drop paths, ffmpeg command lines, logs) are UTF-8.
+        // std::filesystem::path(std::string) and path::string() use the ANSI code page on Windows,
+        // which destroys non-Latin characters (e.g. Cyrillic), so always convert explicitly.
+        static std::filesystem::path PathFromUtf8(const std::string& utf8) {
+            return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+        }
+
+        // Converts a UTF-8 string to the type used by TinyProcessLib::Process. On Windows the library is built
+        // with UNICODE and takes wide strings (CreateProcessW), so non-ASCII characters (e.g. Cyrillic) in paths
+        // survive. On other systems it is the same UTF-8 string.
+        static TinyProcessLib::Process::string_type ToProcessString(const std::string& utf8) {
+#ifdef _WIN32
+            if (utf8.empty()) {
+                return {};
+            }
+
+            int size = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+            if (size <= 0) {
+                return {};
+            }
+
+            std::wstring wide(static_cast<size_t>(size), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), size);
+            return wide;
+#else
+            return utf8;
+#endif
+        }
+
+        static std::string PathToUtf8(const std::filesystem::path& path) {
+            std::u8string utf8 = path.u8string();
+            return std::string(utf8.begin(), utf8.end());
+        }
+
         static std::string AddUpscaledSuffix(std::string pathStr, std::string extension) {
             namespace fs = std::filesystem;
 
-            fs::path path(pathStr);
+            fs::path path = PathFromUtf8(pathStr);
             fs::path parent = path.parent_path();
-            std::string stem = path.stem().string();
+            std::string stem = PathToUtf8(path.stem());
 
             std::string extensionLower = extension;
             std::ranges::transform(extensionLower, extensionLower.begin(), ::tolower);
-            fs::path newPath = parent / (stem + "_upscaled." + extensionLower);
-            return newPath.string();
+            fs::path newPath = parent / PathFromUtf8(stem + "_upscaled." + extensionLower);
+            return PathToUtf8(newPath);
         }
 
 

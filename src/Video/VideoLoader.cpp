@@ -11,11 +11,13 @@ namespace Upscaler {
 
         long startMillis = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
-        std::filesystem::path filePath = std::filesystem::path(path);
+        // Path comes from GLFW as UTF-8, don't let std::filesystem treat it as ANSI
+        std::filesystem::path filePath = Utilities::PathFromUtf8(path);
+        std::string filePathUtf8 = Utilities::PathToUtf8(filePath);
         std::string jsonString = "";
 
         TinyProcessLib::Process process(
-            std::format("{} -v quiet -print_format json -show_format -show_streams \"{}\"", Utilities::GetFFprobePath(), filePath.string()), "",
+            Utilities::ToProcessString(std::format("{} -v quiet -print_format json -show_format -show_streams \"{}\"", Utilities::GetFFprobePath(), filePathUtf8)), TinyProcessLib::Process::string_type(),
             [&jsonString](const char* bytes, size_t n) {
                 jsonString.append(bytes, n);
             },
@@ -61,16 +63,16 @@ namespace Upscaler {
             }
 
             totalFrames = frameRate * duration;
-            Video video(filePath.filename().string(), duration, size, width, height, frameRate, totalFrames, hasSubtitlesStream,
-                        pixelFormat, filePath.string(), STATUS_NOT_STARTED, 0, -1, -1, nullptr);
+            Video video(Utilities::PathToUtf8(filePath.filename()), duration, size, width, height, frameRate, totalFrames, hasSubtitlesStream,
+                        pixelFormat, filePathUtf8, STATUS_NOT_STARTED, 0, -1, -1, nullptr);
 
             long endMillis = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
-            Instance->GetLogger().Info("Loaded video {} metadata, took {}ms", filePath.string(), endMillis - startMillis);
+            Instance->GetLogger().Info("Loaded video {} metadata, took {}ms", filePathUtf8, endMillis - startMillis);
 
             m_Videos.push_back(video);
         } catch (std::exception& e) {
-            Instance->GetLogger().Error("Could not analyze file {} using ffprobe, probably it's corrupted", filePath.filename().string());
+            Instance->GetLogger().Error("Could not analyze file {} using ffprobe, probably it's corrupted", Utilities::PathToUtf8(filePath.filename()));
             Instance->GetLogger().Debug("Exception: {}", e.what());
         }
 
