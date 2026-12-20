@@ -33,6 +33,32 @@ private:
   HANDLE handle;
 };
 
+// Local modification: processes are always started through CreateProcessW, so non-ASCII
+// characters (e.g. Cyrillic paths) survive regardless of the system ANSI code page.
+// In a narrow (non-UNICODE) build the strings are expected to be UTF-8; if a string is not
+// valid UTF-8 it is interpreted using the ANSI code page, which was the previous behavior.
+#ifdef UNICODE
+static const std::wstring &widen(const std::wstring &str) noexcept {
+  return str;
+}
+#else
+static std::wstring widen(const std::string &str) noexcept {
+  if(str.empty())
+    return std::wstring();
+  const UINT code_pages[] = {CP_UTF8, CP_ACP};
+  for(UINT code_page : code_pages) {
+    DWORD flags = code_page == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+    int size = MultiByteToWideChar(code_page, flags, str.data(), static_cast<int>(str.size()), nullptr, 0);
+    if(size > 0) {
+      std::wstring wide(static_cast<size_t>(size), L'\0');
+      MultiByteToWideChar(code_page, flags, str.data(), static_cast<int>(str.size()), &wide[0], size);
+      return wide;
+    }
+  }
+  return std::wstring();
+}
+#endif
+
 //Based on the discussion thread: https://www.reddit.com/r/cpp/comments/3vpjqg/a_new_platform_independent_process_library_for_c11/cxq1wsj
 std::mutex create_process_mutex;
 
@@ -89,12 +115,12 @@ Process::id_type Process::open(const string_type &command, const string_type &pa
   }
 
   PROCESS_INFORMATION process_info;
-  STARTUPINFO startup_info;
+  STARTUPINFOW startup_info;
 
   ZeroMemory(&process_info, sizeof(PROCESS_INFORMATION));
 
-  ZeroMemory(&startup_info, sizeof(STARTUPINFO));
-  startup_info.cb = sizeof(STARTUPINFO);
+  ZeroMemory(&startup_info, sizeof(STARTUPINFOW));
+  startup_info.cb = sizeof(STARTUPINFOW);
   startup_info.hStdInput = stdin_rd_p;
   startup_info.hStdOutput = stdout_wr_p;
   startup_info.hStdError = stderr_wr_p;
@@ -122,24 +148,24 @@ Process::id_type Process::open(const string_type &command, const string_type &pa
   process_command += "\"";
 #endif
 
-  string_type environment_str;
+  std::wstring wide_command = widen(process_command);
+  std::wstring wide_path = widen(path);
+
+  std::wstring environment_str;
   if(environment) {
-#ifdef UNICODE
     for(const auto &e : *environment)
-      environment_str += e.first + L'=' + e.second + L'\0';
+      environment_str += widen(e.first) + L'=' + widen(e.second) + L'\0';
     environment_str += L'\0';
-#else
-    for(const auto &e : *environment)
-      environment_str += e.first + '=' + e.second + '\0';
-    environment_str += '\0';
-#endif
   }
-  BOOL bSuccess = CreateProcess(nullptr, process_command.empty() ? nullptr : &process_command[0], nullptr, nullptr,
-                                stdin_fd || stdout_fd || stderr_fd || config.inherit_file_descriptors, // Cannot be false when stdout, stderr or stdin is used
-                                stdin_fd || stdout_fd || stderr_fd ? CREATE_NO_WINDOW : 0,             // CREATE_NO_WINDOW cannot be used when stdout or stderr is redirected to parent process
-                                environment_str.empty() ? nullptr : &environment_str[0],
-                                path.empty() ? nullptr : path.c_str(),
-                                &startup_info, &process_info);
+  DWORD creation_flags = CREATE_UNICODE_ENVIRONMENT;
+  if(stdin_fd || stdout_fd || stderr_fd)
+    creation_flags |= CREATE_NO_WINDOW; // CREATE_NO_WINDOW cannot be used when stdout or stderr is redirected to parent process
+  BOOL bSuccess = CreateProcessW(nullptr, wide_command.empty() ? nullptr : &wide_command[0], nullptr, nullptr,
+                                 stdin_fd || stdout_fd || stderr_fd || config.inherit_file_descriptors, // Cannot be false when stdout, stderr or stdin is used
+                                 creation_flags,
+                                 environment_str.empty() ? nullptr : &environment_str[0],
+                                 wide_path.empty() ? nullptr : wide_path.c_str(),
+                                 &startup_info, &process_info);
 
   if(!bSuccess)
     return 0;

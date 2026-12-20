@@ -70,17 +70,29 @@ namespace Upscaler {
             return oss.str();
         }
 
+        // All strings inside the app (GLFW drop paths, ffmpeg command lines, logs) are UTF-8.
+        // std::filesystem::path(std::string) and path::string() use the ANSI code page on Windows,
+        // which destroys non-Latin characters (e.g. Cyrillic), so always convert explicitly.
+        static std::filesystem::path PathFromUtf8(const std::string& utf8) {
+            return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+        }
+
+        static std::string PathToUtf8(const std::filesystem::path& path) {
+            std::u8string utf8 = path.u8string();
+            return std::string(utf8.begin(), utf8.end());
+        }
+
         static std::string AddUpscaledSuffix(std::string pathStr, std::string extension) {
             namespace fs = std::filesystem;
 
-            fs::path path(pathStr);
+            fs::path path = PathFromUtf8(pathStr);
             fs::path parent = path.parent_path();
-            std::string stem = path.stem().string();
+            std::string stem = PathToUtf8(path.stem());
 
             std::string extensionLower = extension;
             std::ranges::transform(extensionLower, extensionLower.begin(), ::tolower);
-            fs::path newPath = parent / (stem + "_upscaled." + extensionLower);
-            return newPath.string();
+            fs::path newPath = parent / PathFromUtf8(stem + "_upscaled." + extensionLower);
+            return PathToUtf8(newPath);
         }
 
 
