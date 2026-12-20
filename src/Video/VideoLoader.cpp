@@ -17,7 +17,7 @@ namespace Upscaler {
         std::string jsonString = "";
 
         TinyProcessLib::Process process(
-            std::format("{} -v quiet -print_format json -show_format -show_streams \"{}\"", Utilities::GetFFprobePath(), filePathUtf8), "",
+            Utilities::ToProcessString(std::format("{} -v quiet -print_format json -show_format -show_streams \"{}\"", Utilities::GetFFprobePath(), filePathUtf8)), TinyProcessLib::Process::string_type(),
             [&jsonString](const char* bytes, size_t n) {
                 jsonString.append(bytes, n);
             },

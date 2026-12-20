@@ -67,7 +67,7 @@ namespace Upscaler {
         video.SetStatus(STATUS_PROCESSING);
         video.SetProgress(0);
 
-        TinyProcessLib::Process* process = new TinyProcessLib::Process(command, "",
+        TinyProcessLib::Process* process = new TinyProcessLib::Process(Utilities::ToProcessString(command), TinyProcessLib::Process::string_type(),
         [](const char* bytes, size_t n) {
             // For some reason ffmpeg outputs everything into stderr
         },
@@ -254,7 +254,7 @@ namespace Upscaler {
         std::string output;
 
         TinyProcessLib::Process process(
-            std::format("{} -version", Utilities::GetFFmpegPath()), "",
+            Utilities::ToProcessString(std::format("{} -version", Utilities::GetFFmpegPath())), TinyProcessLib::Process::string_type(),
             [&output](const char* bytes, size_t n) {
                 output.append(bytes, n);
             },

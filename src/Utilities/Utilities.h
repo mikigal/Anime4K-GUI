@@ -77,6 +77,28 @@ namespace Upscaler {
             return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
         }
 
+        // Converts a UTF-8 string to the type used by TinyProcessLib::Process. On Windows the library is built
+        // with UNICODE and takes wide strings (CreateProcessW), so non-ASCII characters (e.g. Cyrillic) in paths
+        // survive. On other systems it is the same UTF-8 string.
+        static TinyProcessLib::Process::string_type ToProcessString(const std::string& utf8) {
+#ifdef _WIN32
+            if (utf8.empty()) {
+                return {};
+            }
+
+            int size = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+            if (size <= 0) {
+                return {};
+            }
+
+            std::wstring wide(static_cast<size_t>(size), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), size);
+            return wide;
+#else
+            return utf8;
+#endif
+        }
+
         static std::string PathToUtf8(const std::filesystem::path& path) {
             std::u8string utf8 = path.u8string();
             return std::string(utf8.begin(), utf8.end());
