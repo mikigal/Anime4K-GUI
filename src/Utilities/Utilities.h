@@ -268,6 +268,22 @@ namespace Upscaler {
 #endif
         }
 
+        // Turns the computer off. Applications are not force closed, so one with unsaved work may block it
+        static void ShutdownComputer(Logger& logger) {
+#ifdef _WIN32
+            const char* command = "shutdown /s /t 0";
+#elifdef  __APPLE__
+            const char* command = "osascript -e 'tell app \"System Events\" to shut down'";
+#else
+            const char* command = "systemctl poweroff";
+#endif
+            TinyProcessLib::Process process(ToProcessString(command), TinyProcessLib::Process::string_type());
+            int exitCode = process.get_exit_status();
+            if (exitCode != 0) {
+                logger.Error("Could not shut down the computer, exit code: {}", exitCode);
+            }
+        }
+
         static void PreventSleep(Logger& logger) {
 #ifdef _WIN32
             Windows::PreventSleep(logger);

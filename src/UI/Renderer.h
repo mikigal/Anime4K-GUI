@@ -1,5 +1,7 @@
 ﻿#ifndef RENDERER_H
 #define RENDERER_H
+#include <chrono>
+
 #include "Data/Encoder.h"
 #include "Data/Resolution.h"
 
@@ -49,6 +51,10 @@ namespace Upscaler {
         "Graphics card used for shader upscaling and for hardware encoders.\n"
         "Automatic prefers the discrete (more powerful) GPU. List of encoders depends on the chosen card";
 
+    inline constexpr const char* ShutdownTooltip =
+        "Turn the computer off after all videos are processed, there is a 60 seconds countdown which can be cancelled.\n"
+        "Nothing happens if you cancel processing. This option is not remembered after the app is closed";
+
     inline constexpr const char* AddFilesTooltip =
         "Choose videos to upscale. You can select many files at once.\nDragging files into the window works too";
 
@@ -83,6 +89,11 @@ namespace Upscaler {
         void RenderProgress(float);
         void RenderCustomResolution();
         void RenderOutputFolder();
+        void UpdateShutdownCountdown();
+        void RenderShutdownPopup();
+
+        bool m_ShutdownPending = false;
+        std::chrono::steady_clock::time_point m_ShutdownAt;
 
         void InitializeWindow();
         void ApplyStyle();

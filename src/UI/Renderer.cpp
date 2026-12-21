@@ -16,6 +16,7 @@
 #define WINDOW_HEIGHT 800
 #define MIN_WINDOW_WIDTH WINDOW_WIDTH
 #define MIN_WINDOW_HEIGHT 700
+#define SHUTDOWN_DELAY_SECONDS 60
 
 namespace Upscaler {
     std::vector<std::string> Renderer::m_DroppedFiles;
@@ -70,6 +71,7 @@ namespace Upscaler {
         RenderVideoTable();
         RenderSettings();
         RenderLogs();
+        RenderShutdownPopup();
     }
 
     void Renderer::RenderVideoTable() {
@@ -291,6 +293,11 @@ namespace Upscaler {
             ImGui::EndDisabled();
         }
 
+        // Outside of the disabled block, so it can be changed while videos are being processed
+        ImGui::Checkbox("Shut down PC when finished", &Instance->GetConfiguration().m_ShutdownWhenDone);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ShutdownTooltip);
+        ImGui::Spacing();
+
         if (Instance->HasCriticalError()) {
             ImGui::BeginDisabled();
         }
@@ -380,6 +387,54 @@ namespace Upscaler {
         ImGui::Spacing();
     }
 
+    void Renderer::UpdateShutdownCountdown() {
+        if (Instance->GetVideoProcessor().ConsumeBatchCompleted() && Instance->GetConfiguration().m_ShutdownWhenDone) {
+            m_ShutdownPending = true;
+            m_ShutdownAt = std::chrono::steady_clock::now() + std::chrono::seconds(SHUTDOWN_DELAY_SECONDS);
+            Instance->GetLogger().Warn("All videos are processed, computer will shut down in {} seconds", SHUTDOWN_DELAY_SECONDS);
+
+            // Window may be minimized or hidden behind others, the user has to be able to see and cancel it
+            glfwRestoreWindow(m_Window);
+            glfwRequestWindowAttention(m_Window);
+        }
+
+        if (m_ShutdownPending && std::chrono::steady_clock::now() >= m_ShutdownAt) {
+            m_ShutdownPending = false;
+            Instance->GetLogger().Info("Shutting down the computer");
+            Instance->GetConfiguration().Save();
+            Utilities::ShutdownComputer(Instance->GetLogger());
+        }
+    }
+
+    void Renderer::RenderShutdownPopup() {
+        const char* popupName = "Shut down##shutdownPopup";
+        if (m_ShutdownPending && !ImGui::IsPopupOpen(popupName)) {
+            ImGui::OpenPopup(popupName);
+        }
+
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        if (ImGui::BeginPopupModal(popupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+            auto remaining = std::chrono::ceil<std::chrono::seconds>(m_ShutdownAt - std::chrono::steady_clock::now());
+            ImGui::Text("All videos are processed.");
+            ImGui::Text("The computer will shut down in %d seconds.", std::max(0, static_cast<int>(remaining.count())));
+            ImGui::Spacing();
+
+            if (ImGui::Button("Cancel shutdown", ImVec2(180 * m_Scale, 30 * m_Scale))) {
+                m_ShutdownPending = false;
+                Instance->GetLogger().Info("Shutdown cancelled");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Shut down now", ImVec2(180 * m_Scale, 30 * m_Scale))) {
+                m_ShutdownAt = std::chrono::steady_clock::now();
+            }
+
+            if (!m_ShutdownPending) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    }
+
     void Renderer::RenderCustomResolution() {
         ImGui::Text("Custom resolution");
         ImGui::SetNextItemWidth(137.0f * m_Scale);
@@ -414,6 +469,9 @@ namespace Upscaler {
         bool firstFrame = true;
         while (!glfwWindowShouldClose(m_Window)) {
             glfwPollEvents();
+
+            // Checked before the "minimized" check below, so the countdown works for a minimized window too
+            UpdateShutdownCountdown();
 
             // Keep rendering area in sync with the window size (it changes when the window is resized or maximized)
             int framebufferWidth = 0;

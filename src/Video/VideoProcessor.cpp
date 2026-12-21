@@ -35,6 +35,8 @@ namespace Upscaler {
             }
         }
 
+        m_BatchCompleted = false;
+
         std::thread([&videos, this, isDone]() {
             for (int i = 0; i < videos.size(); i++) {
 
@@ -53,6 +55,13 @@ namespace Upscaler {
                 Instance->GetLogger().Info("Processing video: {} ({} / {})", video.GetName(), i + 1, videos.size());
                 StartVideoProcessing(video);
             }
+
+            // Cancelled while the last video was processed. The flag has to be cleared, or it would stop the next batch
+            if (m_CancelRequested.exchange(false)) {
+                return;
+            }
+
+            m_BatchCompleted = true;
         }).detach();
 
     }

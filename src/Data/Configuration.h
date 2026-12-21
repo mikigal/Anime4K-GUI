@@ -40,6 +40,10 @@ namespace Upscaler {
         // Graphics card chosen by the user (name as shown in the GPU list), empty means automatic choice
         std::string m_GpuName;
 
+        // Shut down the computer when the batch is finished. Deliberately not saved to the config file,
+        // so the computer is never turned off because of a choice made during some previous launch
+        bool m_ShutdownWhenDone = false;
+
         void Load();
         void Save();
 
