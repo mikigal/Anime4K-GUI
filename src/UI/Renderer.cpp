@@ -14,7 +14,7 @@
 
 #define WINDOW_WIDTH 1600
 #define WINDOW_HEIGHT 800
-#define MIN_WINDOW_WIDTH 1200
+#define MIN_WINDOW_WIDTH WINDOW_WIDTH
 #define MIN_WINDOW_HEIGHT 700
 
 namespace Upscaler {
@@ -108,20 +108,23 @@ namespace Upscaler {
 
         ImGui::BeginChild("VideoDropTargetChild", ImVec2(0, 0), true, ImGuiWindowFlags_None);
 
+        // Smaller horizontal padding than the default style, so more space is left for the title and track selectors
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(5.0f * m_Scale, 4.0f * m_Scale));
         if (ImGui::BeginTable("VideoTable##Persistent", 12, ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg |
                                                            ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable)) {
-            ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 40.0f * m_Scale);
-            ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthFixed, 350.0f * m_Scale);
-            ImGui::TableSetupColumn("Resolution");
-            ImGui::TableSetupColumn("Length");
-            ImGui::TableSetupColumn("Audio", ImGuiTableColumnFlags_WidthFixed, 200.0f * m_Scale);
-            ImGui::TableSetupColumn("Burn subtitles", ImGuiTableColumnFlags_WidthFixed, 200.0f * m_Scale);
-            ImGui::TableSetupColumn("Size");
-            ImGui::TableSetupColumn("Progress");
-            ImGui::TableSetupColumn("ETA");
-            ImGui::TableSetupColumn("Speed");
-            ImGui::TableSetupColumn("Status");
-            ImGui::TableSetupColumn("Action");
+            // Narrow columns have fixed widths, title and the track selectors share the remaining space
+            ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 22.0f * m_Scale);
+            ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+            ImGui::TableSetupColumn("Resolution", ImGuiTableColumnFlags_WidthFixed, 72.0f * m_Scale);
+            ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed, 42.0f * m_Scale);
+            ImGui::TableSetupColumn("Audio", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+            ImGui::TableSetupColumn("Burn subtitles", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 58.0f * m_Scale);
+            ImGui::TableSetupColumn("Progress", ImGuiTableColumnFlags_WidthFixed, 85.0f * m_Scale);
+            ImGui::TableSetupColumn("ETA", ImGuiTableColumnFlags_WidthFixed, 62.0f * m_Scale);
+            ImGui::TableSetupColumn("Speed", ImGuiTableColumnFlags_WidthFixed, 45.0f * m_Scale);
+            ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 82.0f * m_Scale);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 122.0f * m_Scale);
             ImGui::TableHeadersRow();
 
             for (int i = 0; i < Instance->GetVideoLoader().GetVideos().size(); ++i) {
@@ -132,6 +135,7 @@ namespace Upscaler {
                 RendererUtilities::CenteredText("%d", i + 1);
                 ImGui::TableNextColumn();
                 RendererUtilities::CenteredText("%s", video.GetName().c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", video.GetName().c_str()); // Title can be cut by the column width
                 ImGui::TableNextColumn();
                 RendererUtilities::CenteredText("%dx%d", video.GetWidth(), video.GetHeight());
                 ImGui::TableNextColumn();
@@ -212,6 +216,7 @@ namespace Upscaler {
 
             ImGui::EndTable();
         }
+        ImGui::PopStyleVar();
 
         if (ImGui::BeginDragDropTarget()) {
             ImGui::EndDragDropTarget();
