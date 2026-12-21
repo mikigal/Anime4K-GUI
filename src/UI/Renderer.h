@@ -1,5 +1,7 @@
 ﻿#ifndef RENDERER_H
 #define RENDERER_H
+#include <chrono>
+
 #include "Data/Encoder.h"
 #include "Data/Resolution.h"
 
@@ -34,6 +36,35 @@ namespace Upscaler {
     inline constexpr const char* DebugModeTooltip =
         "Show more detailed logs including ffmpeg details, useful for troubleshooting and debugging. App restart is required";
 
+    inline constexpr const char* AudioTrackTooltip =
+        "Audio track to keep in the output file.\nBy default all audio tracks are copied. Pick one to keep only that track (useful for MP4)";
+
+    inline constexpr const char* BurnSubtitlesTooltip =
+        "Subtitles track to burn into the picture (hardcode), so it is visible in any player and in MP4.\n"
+        "Only text based subtitles (ASS, SRT...) are supported, image based ones (PGS, VobSub) can't be burned in.\n"
+        "Subtitles are rendered after upscaling, in the target resolution";
+
+    inline constexpr const char* OutputFolderTooltip =
+        "Folder where upscaled videos are saved.\nLeave it empty to save each video next to the original file";
+
+    inline constexpr const char* GpuTooltip =
+        "Graphics card used for shader upscaling and for hardware encoders.\n"
+        "Automatic prefers the discrete (more powerful) GPU. List of encoders depends on the chosen card";
+
+    inline constexpr const char* ShutdownTooltip =
+        "Turn the computer off after all videos are processed, there is a 60 seconds countdown which can be cancelled.\n"
+        "Nothing happens if you cancel processing. This option is not remembered after the app is closed";
+
+    inline constexpr const char* AddFilesTooltip =
+        "Choose videos to upscale. You can select many files at once.\nDragging files into the window works too";
+
+    inline constexpr const char* AddFolderTooltip =
+        "Add all videos (MP4, AVI, MKV) from a folder. Subfolders are not scanned";
+
+    inline constexpr const char* TestClipTooltip =
+        "Process only a short fragment of every video, to quickly check how settings look.\n"
+        "The result is saved with the _upscaled_test suffix, so full upscales are never overwritten";
+
     inline constexpr const char* ConcurrentJobsTooltip =
         "Number of simultaneous video upscaling jobs to run.\n"
         "1 - Default/Safe\n"
@@ -57,6 +88,12 @@ namespace Upscaler {
         void RenderLogs();
         void RenderProgress(float);
         void RenderCustomResolution();
+        void RenderOutputFolder();
+        void UpdateShutdownCountdown();
+        void RenderShutdownPopup();
+
+        bool m_ShutdownPending = false;
+        std::chrono::steady_clock::time_point m_ShutdownAt;
 
         void InitializeWindow();
         void ApplyStyle();

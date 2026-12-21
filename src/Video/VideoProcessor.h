@@ -12,8 +12,11 @@ namespace Upscaler {
     private:
         App* Instance;
         std::atomic<bool> m_CancelRequested;
+        std::atomic<bool> m_BatchCompleted = false;
         std::string GetStatusFromLine(std::string& line, const std::string& field);
         std::string BuildFFmpegCommand(Video& video);
+        std::string GetOutputPath(Video& video);
+        std::array<int, 2> GetTestClip(Video& video);
         void StartVideoProcessing(Video& vide);
 
     public:
@@ -22,6 +25,9 @@ namespace Upscaler {
         void StartBatchProcessing();
         bool IsProcessing();
         void CancelProcessing();
+
+        // True only once after a batch went through all videos without being cancelled
+        bool ConsumeBatchCompleted() { return m_BatchCompleted.exchange(false); }
 
         VideoProcessor(App* instance)
             : Instance(instance) {

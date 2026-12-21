@@ -24,6 +24,8 @@ Under the hood, the application leverages the power of FFMPEG to handle video pr
 - User-friendly graphical interface for easy operation; no command-line usage is required.
 - Compatibility with Windows, Linux and macOS (ARM)
 - Support for various video formats: MP4, AVI, and MKV (both input and output).
+- Adding videos with a file dialog (many files at once, or a whole folder), a custom output folder and a short "test clip" mode to quickly check the settings.
+- Per-video choice of the audio track to keep and of a text subtitles track to burn into the picture (useful for MP4).
 - Hardware acceleration with NVIDIA (CUDA + NVENC), AMD (OpenCL + AMF).
 - Support for most popular video encoders: H.264, H.265, AV1 and FFV1
 - HDR compatibility

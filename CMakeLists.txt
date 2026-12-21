@@ -33,6 +33,12 @@ add_subdirectory(lib/freetype)
 add_subdirectory(lib/spdlog)
 add_subdirectory(lib/tiny-process-library)
 
+if (WIN32)
+    # Build tiny-process-library (and everything that uses it) with UNICODE, so it starts processes with
+    # CreateProcessW and takes wide strings. Otherwise non-ASCII characters in paths (e.g. Cyrillic) are lost
+    target_compile_definitions(tiny-process-library PUBLIC UNICODE _UNICODE)
+endif ()
+
 include_directories(lib/glad/include)
 include_directories(lib/glfw/include)
 include_directories(lib/imgui)
@@ -122,7 +128,7 @@ if(WIN32)
             -static-libstdc++
     )
 
-    target_link_libraries(${PROJECT_NAME} PRIVATE dwmapi setupapi)
+    target_link_libraries(${PROJECT_NAME} PRIVATE dwmapi setupapi ole32 uuid shell32)
     target_sources(Anime4K_GUI PRIVATE resources/appicon.rc)
 
     # Show console in Release mode

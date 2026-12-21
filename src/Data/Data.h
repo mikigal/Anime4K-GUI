@@ -29,6 +29,7 @@ namespace Upscaler {
 
         void Load();
         void LoadNames();
+        void RebuildEncodersNames();
 
         [[nodiscard]] std::vector<Encoder>& GetEncoders() {
             return m_Encoders;

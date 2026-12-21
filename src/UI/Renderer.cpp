@@ -14,9 +14,53 @@
 
 #define WINDOW_WIDTH 1600
 #define WINDOW_HEIGHT 800
+#define MIN_WINDOW_WIDTH WINDOW_WIDTH
+#define MIN_WINDOW_HEIGHT 700
+#define SHUTDOWN_DELAY_SECONDS 60
 
 namespace Upscaler {
     std::vector<std::string> Renderer::m_DroppedFiles;
+
+    namespace {
+        // Combo box choosing one of the streams of a video. Item 0 is a special entry (e.g. "All tracks"),
+        // items 1..N are the streams. Bitmap streams are shown, but can't be selected when allowBitmap is false.
+        void StreamCombo(const char* id, const std::vector<StreamInfo>& streams, int selected,
+                         const char* zeroLabel, bool allowBitmap, const std::function<void(int)>& onSelect) {
+            if (streams.empty()) {
+                RendererUtilities::CenteredText("-");
+                return;
+            }
+
+            if (selected < 0 || selected > static_cast<int>(streams.size())) {
+                selected = 0;
+            }
+
+            std::string preview = selected == 0 ? zeroLabel : streams[selected - 1].Describe();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo(id, preview.c_str())) {
+                if (ImGui::Selectable(zeroLabel, selected == 0)) {
+                    onSelect(0);
+                }
+
+                for (int i = 0; i < static_cast<int>(streams.size()); ++i) {
+                    bool disabled = streams[i].Bitmap && !allowBitmap;
+                    std::string label = std::format("{}: {}{}", i + 1, streams[i].Describe(),
+                                                    disabled ? " (image subtitles, not supported)" : "");
+
+                    if (disabled) {
+                        ImGui::BeginDisabled();
+                    }
+                    if (ImGui::Selectable(label.c_str(), selected == i + 1)) {
+                        onSelect(i + 1);
+                    }
+                    if (disabled) {
+                        ImGui::EndDisabled();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+    }
 
     void Renderer::RenderUI() {
         for (std::string& path: m_DroppedFiles) {
@@ -27,24 +71,62 @@ namespace Upscaler {
         RenderVideoTable();
         RenderSettings();
         RenderLogs();
+        RenderShutdownPopup();
     }
 
     void Renderer::RenderVideoTable() {
         ImGui::Begin("Video List");
+
+#ifdef _WIN32
+        // Adding videos changes the list that is used by the processing thread, so it's blocked while processing
+        if (Instance->GetVideoProcessor().IsProcessing()) {
+            ImGui::BeginDisabled();
+        }
+
+        if (ImGui::Button("Add files...")) {
+            for (std::string& file : Windows::PickVideoFiles(m_Window)) {
+                m_DroppedFiles.push_back(file);
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", AddFilesTooltip);
+
+        ImGui::SameLine();
+        if (ImGui::Button("Add folder...")) {
+            std::string folder = Windows::PickFolder(m_Window, "");
+            if (!folder.empty()) {
+                std::vector<std::string> files = Utilities::ListVideoFiles(folder);
+                Instance->GetLogger().Info("Found {} videos in folder {}", files.size(), folder);
+                for (std::string& file : files) {
+                    m_DroppedFiles.push_back(file);
+                }
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", AddFolderTooltip);
+
+        if (Instance->GetVideoProcessor().IsProcessing()) {
+            ImGui::EndDisabled();
+        }
+#endif
+
         ImGui::BeginChild("VideoDropTargetChild", ImVec2(0, 0), true, ImGuiWindowFlags_None);
 
-        if (ImGui::BeginTable("VideoTable##Persistent", 10, ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg |
+        // Smaller horizontal padding than the default style, so more space is left for the title and track selectors
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(5.0f * m_Scale, 4.0f * m_Scale));
+        if (ImGui::BeginTable("VideoTable##Persistent", 12, ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg |
                                                            ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable)) {
-            ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 40.0f * m_Scale);
-            ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthFixed, 350.0f * m_Scale);
-            ImGui::TableSetupColumn("Resolution");
-            ImGui::TableSetupColumn("Length");
-            ImGui::TableSetupColumn("Size");
-            ImGui::TableSetupColumn("Progress");
-            ImGui::TableSetupColumn("ETA");
-            ImGui::TableSetupColumn("Speed");
-            ImGui::TableSetupColumn("Status");
-            ImGui::TableSetupColumn("Action");
+            // Narrow columns have fixed widths, title and the track selectors share the remaining space
+            ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 22.0f * m_Scale);
+            ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+            ImGui::TableSetupColumn("Resolution", ImGuiTableColumnFlags_WidthFixed, 72.0f * m_Scale);
+            ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed, 42.0f * m_Scale);
+            ImGui::TableSetupColumn("Audio", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+            ImGui::TableSetupColumn("Burn subtitles", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 58.0f * m_Scale);
+            ImGui::TableSetupColumn("Progress", ImGuiTableColumnFlags_WidthFixed, 85.0f * m_Scale);
+            ImGui::TableSetupColumn("ETA", ImGuiTableColumnFlags_WidthFixed, 62.0f * m_Scale);
+            ImGui::TableSetupColumn("Speed", ImGuiTableColumnFlags_WidthFixed, 45.0f * m_Scale);
+            ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 82.0f * m_Scale);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 122.0f * m_Scale);
             ImGui::TableHeadersRow();
 
             for (int i = 0; i < Instance->GetVideoLoader().GetVideos().size(); ++i) {
@@ -55,10 +137,32 @@ namespace Upscaler {
                 RendererUtilities::CenteredText("%d", i + 1);
                 ImGui::TableNextColumn();
                 RendererUtilities::CenteredText("%s", video.GetName().c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", video.GetName().c_str()); // Title can be cut by the column width
                 ImGui::TableNextColumn();
                 RendererUtilities::CenteredText("%dx%d", video.GetWidth(), video.GetHeight());
                 ImGui::TableNextColumn();
                 RendererUtilities::CenteredText("%s", Utilities::FormatTime(video.GetDuration()).c_str());
+
+                // Streams selection can't be changed while processing
+                ImGui::PushID(i);
+                if (Instance->GetVideoProcessor().IsProcessing()) {
+                    ImGui::BeginDisabled();
+                }
+
+                ImGui::TableNextColumn();
+                StreamCombo("##audio", video.GetAudioStreams(), video.GetSelectedAudio(), "All tracks", true,
+                            [&video](int value) { video.SetSelectedAudio(value); });
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", AudioTrackTooltip);
+                ImGui::TableNextColumn();
+                StreamCombo("##subtitles", video.GetSubtitleStreams(), video.GetSelectedSubtitle(), "None", false,
+                            [&video](int value) { video.SetSelectedSubtitle(value); });
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", BurnSubtitlesTooltip);
+
+                if (Instance->GetVideoProcessor().IsProcessing()) {
+                    ImGui::EndDisabled();
+                }
+                ImGui::PopID();
+
                 ImGui::TableNextColumn();
                 RendererUtilities::CenteredText("%s", Utilities::ToMegabytes(video.GetSize()).c_str());
                 ImGui::TableNextColumn();
@@ -75,7 +179,12 @@ namespace Upscaler {
                 ImGui::TableNextColumn();
                 ImGui::PushID(i);
 
-                float btnWidth = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f * m_Scale;
+                // Finished videos are skipped by "Start", "Redo" makes them ready to be upscaled again
+                bool canRedo = video.GetStatus() == STATUS_FINISHED;
+                float padding = ImGui::GetStyle().FramePadding.x * 2.0f * m_Scale;
+                float removeWidth = ImGui::CalcTextSize("Remove").x + padding;
+                float redoWidth = canRedo ? ImGui::CalcTextSize("Redo").x + padding + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+                float btnWidth = removeWidth + redoWidth;
                 ImVec2 cursorPos = ImGui::GetCursorPos();
                 ImGui::SetCursorPosX(cursorPos.x + (ImGui::GetColumnWidth() - btnWidth) * 0.5f);
                 ImGui::SetCursorPosY(
@@ -83,6 +192,15 @@ namespace Upscaler {
 
                 if (Instance->GetVideoProcessor().IsProcessing()) {
                     ImGui::BeginDisabled();
+                }
+
+                if (canRedo) {
+                    if (ImGui::Button("Redo")) {
+                        Instance->GetLogger().Info("File {} will be upscaled again", video.GetName());
+                        video.SetStatus(STATUS_NOT_STARTED);
+                        video.SetProgress(0);
+                    }
+                    ImGui::SameLine();
                 }
 
                 if (ImGui::Button("Remove")) {
@@ -100,6 +218,7 @@ namespace Upscaler {
 
             ImGui::EndTable();
         }
+        ImGui::PopStyleVar();
 
         if (ImGui::BeginDragDropTarget()) {
             ImGui::EndDragDropTarget();
@@ -121,6 +240,17 @@ namespace Upscaler {
         }
 
         RendererUtilities::ComboWithLabel("Shaders", ShadersTooltip, "##shaders", &Instance->GetConfiguration().m_Shader, Instance->GetData().GetShadersNames(), m_Scale);
+        // Choice makes sense only when there is more than one GPU
+        GpuDetector& gpuDetector = Instance->GetGpuDetector();
+        if (gpuDetector.GetGpuCount() > 1) {
+            int gpuIndex = gpuDetector.GetSelectedGpuComboIndex();
+            int previousGpuIndex = gpuIndex;
+            RendererUtilities::ComboWithLabel("Graphics card", GpuTooltip, "##gpu", &gpuIndex, gpuDetector.GetGpuComboNames(), m_Scale);
+            if (gpuIndex != previousGpuIndex) {
+                gpuDetector.SelectGpu(gpuIndex);
+            }
+        }
+
         RendererUtilities::ComboWithLabel("Encoder", EncoderTooltip, "##encoders", &Instance->GetConfiguration().m_Encoder, Instance->GetData().GetEncodersNames(), m_Scale);
 
         Encoder selectedEncoder = Instance->GetConfiguration().GetSelectedEncoder();
@@ -144,6 +274,17 @@ namespace Upscaler {
 
         RendererUtilities::ComboWithLabel("Output formats", OutputFormatTooltip, "##output_formats", &Instance->GetConfiguration().m_OutputFormat, Instance->GetData().GetOutputFormatsNames(), m_Scale);
 
+        RenderOutputFolder();
+
+        ImGui::Checkbox("Test clip", &Instance->GetConfiguration().m_TestClip);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TestClipTooltip);
+        if (Instance->GetConfiguration().m_TestClip) {
+            RendererUtilities::NumberInput("Clip start (seconds)", nullptr, "##testClipStart", &Instance->GetConfiguration().m_TestClipStart, 0, 86400, m_Scale);
+            RendererUtilities::NumberInput("Clip length (seconds)", nullptr, "##testClipLength", &Instance->GetConfiguration().m_TestClipLength, 1, 600, m_Scale);
+        } else {
+            ImGui::Spacing();
+        }
+
         ImGui::Checkbox("Debug mode", &Instance->GetConfiguration().m_DebugMode);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", DebugModeTooltip);
         ImGui::Dummy(ImVec2(0, 10 * m_Scale));
@@ -151,6 +292,11 @@ namespace Upscaler {
         if (Instance->GetVideoProcessor().IsProcessing()) {
             ImGui::EndDisabled();
         }
+
+        // Outside of the disabled block, so it can be changed while videos are being processed
+        ImGui::Checkbox("Shut down PC when finished", &Instance->GetConfiguration().m_ShutdownWhenDone);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ShutdownTooltip);
+        ImGui::Spacing();
 
         if (Instance->HasCriticalError()) {
             ImGui::BeginDisabled();
@@ -209,6 +355,86 @@ namespace Upscaler {
         );
     }
 
+    void Renderer::RenderOutputFolder() {
+        std::string& outputDirectory = Instance->GetConfiguration().m_OutputDirectory;
+
+        ImGui::Text("Output folder");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", OutputFolderTooltip);
+
+        float width = 300.0f * m_Scale;
+#ifdef _WIN32
+        float browseWidth = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        width -= browseWidth + ImGui::GetStyle().ItemSpacing.x;
+#endif
+
+        char buffer[1024];
+        std::snprintf(buffer, sizeof(buffer), "%s", outputDirectory.c_str());
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::InputTextWithHint("##output_folder", "Next to the original video", buffer, sizeof(buffer))) {
+            outputDirectory = buffer;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", OutputFolderTooltip);
+
+#ifdef _WIN32
+        ImGui::SameLine();
+        if (ImGui::Button("Browse...")) {
+            std::string picked = Windows::PickFolder(m_Window, outputDirectory);
+            if (!picked.empty()) {
+                outputDirectory = picked;
+            }
+        }
+#endif
+        ImGui::Spacing();
+    }
+
+    void Renderer::UpdateShutdownCountdown() {
+        if (Instance->GetVideoProcessor().ConsumeBatchCompleted() && Instance->GetConfiguration().m_ShutdownWhenDone) {
+            m_ShutdownPending = true;
+            m_ShutdownAt = std::chrono::steady_clock::now() + std::chrono::seconds(SHUTDOWN_DELAY_SECONDS);
+            Instance->GetLogger().Warn("All videos are processed, computer will shut down in {} seconds", SHUTDOWN_DELAY_SECONDS);
+
+            // Window may be minimized or hidden behind others, the user has to be able to see and cancel it
+            glfwRestoreWindow(m_Window);
+            glfwRequestWindowAttention(m_Window);
+        }
+
+        if (m_ShutdownPending && std::chrono::steady_clock::now() >= m_ShutdownAt) {
+            m_ShutdownPending = false;
+            Instance->GetLogger().Info("Shutting down the computer");
+            Instance->GetConfiguration().Save();
+            Utilities::ShutdownComputer(Instance->GetLogger());
+        }
+    }
+
+    void Renderer::RenderShutdownPopup() {
+        const char* popupName = "Shut down##shutdownPopup";
+        if (m_ShutdownPending && !ImGui::IsPopupOpen(popupName)) {
+            ImGui::OpenPopup(popupName);
+        }
+
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        if (ImGui::BeginPopupModal(popupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+            auto remaining = std::chrono::ceil<std::chrono::seconds>(m_ShutdownAt - std::chrono::steady_clock::now());
+            ImGui::Text("All videos are processed.");
+            ImGui::Text("The computer will shut down in %d seconds.", std::max(0, static_cast<int>(remaining.count())));
+            ImGui::Spacing();
+
+            if (ImGui::Button("Cancel shutdown", ImVec2(180 * m_Scale, 30 * m_Scale))) {
+                m_ShutdownPending = false;
+                Instance->GetLogger().Info("Shutdown cancelled");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Shut down now", ImVec2(180 * m_Scale, 30 * m_Scale))) {
+                m_ShutdownAt = std::chrono::steady_clock::now();
+            }
+
+            if (!m_ShutdownPending) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    }
+
     void Renderer::RenderCustomResolution() {
         ImGui::Text("Custom resolution");
         ImGui::SetNextItemWidth(137.0f * m_Scale);
@@ -243,6 +469,20 @@ namespace Upscaler {
         bool firstFrame = true;
         while (!glfwWindowShouldClose(m_Window)) {
             glfwPollEvents();
+
+            // Checked before the "minimized" check below, so the countdown works for a minimized window too
+            UpdateShutdownCountdown();
+
+            // Keep rendering area in sync with the window size (it changes when the window is resized or maximized)
+            int framebufferWidth = 0;
+            int framebufferHeight = 0;
+            glfwGetFramebufferSize(m_Window, &framebufferWidth, &framebufferHeight);
+            if (framebufferWidth <= 0 || framebufferHeight <= 0) {
+                // Window is minimized
+                glfwWaitEventsTimeout(0.1);
+                continue;
+            }
+            glViewport(0, 0, framebufferWidth, framebufferHeight);
 
             glClearColor(0, 0, 0, 0);
             glClear(GL_COLOR_BUFFER_BIT);
@@ -306,7 +546,7 @@ namespace Upscaler {
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-        glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
         int width;
         int height;
@@ -335,6 +575,10 @@ namespace Upscaler {
         }
         glfwMakeContextCurrent(window);
 
+        // Window can be resized and maximized, but not below the size where panels (settings, video list) are still usable
+        glfwSetWindowSizeLimits(window, static_cast<int>(MIN_WINDOW_WIDTH * m_Scale), static_cast<int>(MIN_WINDOW_HEIGHT * m_Scale),
+                                GLFW_DONT_CARE, GLFW_DONT_CARE);
+
         if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
             Instance->GetLogger().Critical("Could not initialize GLAD");
             exit(EXIT_FAILURE);
@@ -360,9 +604,7 @@ namespace Upscaler {
     void Renderer::DropCallback(GLFWwindow* window, int count, const char** paths) {
         for (int i = 0; i < count; ++i) {
             std::string path(paths[i]);
-            std::string lower = path;
-            std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-            if (lower.ends_with(".mp4") || lower.ends_with(".avi") || lower.ends_with(".mkv")) {
+            if (Utilities::IsSupportedVideoFile(path)) {
                 m_DroppedFiles.push_back(path);
             }
         }
